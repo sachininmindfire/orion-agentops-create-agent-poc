@@ -1,0 +1,66 @@
+name: Validate HR agent
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate-infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          az bicep install
+          az bicep build --file infra/foundation/main.bicep --stdout > /dev/null
+          az bicep build --file infra/workload/main.bicep --stdout > /dev/null
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Synthetic-Test-Only-Password1!"
+        ports:
+          - 1433:1433
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Validate manifest and show desired plan
+        run: |
+          python -m hr_leave.ops validate
+          python -m hr_leave.ops plan | tee agent-plan.json
+          {
+            echo '## Desired Foundry definition (not a live diff)'
+            echo '```json'
+            cat agent-plan.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Seed synthetic SQL Server and create read-only user
+        env:
+          SQL_CONTAINER: ${{ job.services.sql.id }}
+        run: |
+          set -euo pipefail
+          for i in {1..60}; do
+            if docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Synthetic-Test-Only-Password1!' -Q 'SELECT 1' > /dev/null 2>&1; then break; fi
+            if [ "$i" = 60 ]; then echo "SQL Server did not start"; exit 1; fi
+            sleep 2
+          done
+          docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P 'Synthetic-Test-Only-Password1!' -Q "CREATE DATABASE hr_test;"
+          docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P 'Synthetic-Test-Only-Password1!' -Q "CREATE LOGIN hr_readonly WITH PASSWORD='Synthetic-ReadOnly-Password1!';"
+          docker exec -i "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P 'Synthetic-Test-Only-Password1!' -d hr_test < database/schema.sql
+          docker exec -i "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P 'Synthetic-Test-Only-Password1!' -d hr_test < database/test-seed.sql
+          docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P 'Synthetic-Test-Only-Password1!' -d hr_test -Q "CREATE USER hr_readonly FOR LOGIN hr_readonly; GRANT SELECT ON dbo.leave_balances TO hr_readonly;"
+      - name: Test authorization, grounding and SQL
+        env:
+          TEST_SQL_CONNECTION: "Driver={ODBC Driver 18 for SQL Server};Server=localhost,1433;Database=hr_test;UID=hr_readonly;PWD=Synthetic-ReadOnly-Password1!;Encrypt=yes;TrustServerCertificate=yes;"
+        run: python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desired-agent-plan
+          path: agent-plan.json

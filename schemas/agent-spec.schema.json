@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "properties": {
+    "apiVersion": {"const": "agentops.orion.io/v1alpha1"},
+    "kind": {"const": "AgentSpec"},
+    "metadata": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "description"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 63},
+        "description": {"type": "string", "minLength": 1}
+      }
+    },
+    "spec": {
+      "type": "object", "additionalProperties": false,
+      "required": ["model", "instructions", "skills", "dataSource"],
+      "properties": {
+        "model": {"type": "string", "minLength": 1},
+        "instructions": {"const": "prompts/instructions.md"},
+        "skills": {"const": ["get-leave-balance"]},
+        "dataSource": {
+          "type": "object", "additionalProperties": false,
+          "required": ["connection", "table", "access"],
+          "properties": {
+            "connection": {"type": "string", "minLength": 1},
+            "table": {"const": "dbo.leave_balances"},
+            "access": {"const": "read-only"}
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+name: Provision Dev HR workload
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Apply after plan review and environment approval'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  workload:
+    uses: ./.github/workflows/infra-reusable.yml
+    with:
+      stack: workload
+      apply: ${{ inputs.apply }}
+    secrets: inherit

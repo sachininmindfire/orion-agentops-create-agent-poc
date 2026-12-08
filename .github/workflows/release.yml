@@ -1,0 +1,132 @@
+name: Release HR agent
+on:
+  workflow_run:
+    workflows: ["Validate HR agent"]
+    types: [completed]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: hr-agent-release
+  cancel-in-progress: false
+jobs:
+  dev:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    environment: dev
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Reject stale release
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$RELEASE_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Check prerequisites, create version and run live gate
+        env:
+          FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+          FOUNDRY_MODEL: ${{ vars.FOUNDRY_MODEL }}
+          FOUNDRY_CONNECTION: ${{ vars.FOUNDRY_CONNECTION }}
+          RELEASE_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          python -m hr_leave.ops prerequisite
+          python -m hr_leave.ops create
+          python -m hr_leave.ops eval
+          python -m hr_leave.ops drift
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dev
+          path: release.json
+          if-no-files-found: error
+          retention-days: 90
+  staging:
+    needs: dev
+    environment: staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Reject stale release
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$RELEASE_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Create and evaluate staging version
+        env:
+          FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+          FOUNDRY_MODEL: ${{ vars.FOUNDRY_MODEL }}
+          FOUNDRY_CONNECTION: ${{ vars.FOUNDRY_CONNECTION }}
+          RELEASE_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          python -m hr_leave.ops prerequisite
+          python -m hr_leave.ops create
+          python -m hr_leave.ops eval
+          python -m hr_leave.ops drift
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-staging
+          path: release.json
+          if-no-files-found: error
+          retention-days: 90
+  production:
+    needs: staging
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Reject stale release
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$RELEASE_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Create and evaluate production version
+        env:
+          FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+          FOUNDRY_MODEL: ${{ vars.FOUNDRY_MODEL }}
+          FOUNDRY_CONNECTION: ${{ vars.FOUNDRY_CONNECTION }}
+          RELEASE_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          python -m hr_leave.ops prerequisite
+          python -m hr_leave.ops create
+          python -m hr_leave.ops eval
+          python -m hr_leave.ops drift
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-production
+          path: release.json
+          if-no-files-found: error
+          retention-days: 90

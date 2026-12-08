@@ -1,0 +1,14 @@
+apiVersion: agentops.orion.io/v1alpha1
+kind: AgentSpec
+metadata:
+  name: hr-leave-assistant
+  description: Answers an employee's own vacation balance.
+spec:
+  model: gpt-4.1-mini
+  instructions: prompts/instructions.md
+  skills:
+    - get-leave-balance
+  dataSource:
+    connection: hr-db-ro
+    table: dbo.leave_balances
+    access: read-only

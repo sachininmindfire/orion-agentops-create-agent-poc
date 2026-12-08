@@ -1,0 +1,84 @@
+name: Deploy Dev infrastructure
+on:
+  workflow_call:
+    inputs:
+      stack:
+        required: true
+        type: string
+      apply:
+        required: true
+        type: boolean
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: infra-dev-${{ inputs.stack }}
+  cancel-in-progress: false
+env:
+  AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+  FOUNDATION_RESOURCE_GROUP: ${{ vars.FOUNDATION_RESOURCE_GROUP }}
+  WORKLOAD_RESOURCE_GROUP: ${{ vars.WORKLOAD_RESOURCE_GROUP }}
+  LOG_ANALYTICS_WORKSPACE: ${{ vars.LOG_ANALYTICS_WORKSPACE }}
+  APIM_PUBLISHER_EMAIL: ${{ vars.APIM_PUBLISHER_EMAIL }}
+  SQL_ADMIN_OBJECT_ID: ${{ vars.SQL_ADMIN_OBJECT_ID }}
+  SQL_ADMIN_LOGIN: ${{ vars.SQL_ADMIN_LOGIN }}
+  SQL_ADMIN_PRINCIPAL_TYPE: ${{ vars.SQL_ADMIN_PRINCIPAL_TYPE || 'Group' }}
+  SQL_ALLOWED_IPS: ${{ vars.SQL_ALLOWED_IPS || '[]' }}
+  API_BACKEND_URL: ${{ vars.API_BACKEND_URL }}
+  FOUNDRY_MODEL_NAME: ${{ vars.FOUNDRY_MODEL_NAME || 'gpt-4.1-mini' }}
+  FOUNDRY_MODEL_VERSION: ${{ vars.FOUNDRY_MODEL_VERSION || '2025-04-14' }}
+  FOUNDRY_MODEL_DEPLOYMENT: ${{ vars.FOUNDRY_MODEL_DEPLOYMENT || 'gpt-4.1-mini' }}
+  FOUNDRY_MODEL_CAPACITY: ${{ vars.FOUNDRY_MODEL_CAPACITY || '10' }}
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    environment: ${{ format('{0}-dev-plan', inputs.stack) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Validate Bicep
+        run: |
+          az bicep install
+          az bicep build --file "infra/${{ inputs.stack }}/main.bicep" --stdout > /dev/null
+      - name: Preview changes
+        env:
+          STACK: ${{ inputs.stack }}
+        run: bash infra/deploy.sh "$STACK" plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.stack }}-dev-plan
+          path: infra-plan/
+          if-no-files-found: error
+          retention-days: 7
+  apply:
+    if: inputs.apply
+    needs: plan
+    environment: ${{ format('{0}-dev', inputs.stack) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - run: az bicep install
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.stack }}-dev-plan
+          path: infra-plan
+      - name: Recheck the reviewed plan and deploy
+        env:
+          STACK: ${{ inputs.stack }}
+        run: bash infra/deploy.sh "$STACK" apply
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.stack }}-dev-outputs
+          path: infra-plan/deployment.json
+          if-no-files-found: error
+          retention-days: 7
